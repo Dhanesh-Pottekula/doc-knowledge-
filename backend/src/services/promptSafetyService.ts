@@ -28,8 +28,8 @@ Grounding & Near-Miss Rules:
 - If an older assistant turn is marked [OUTDATED — DO NOT REUSE FACTS], ignore its facts and rely strictly on current <untrusted_source> blocks.
 
 Citation Format:
-- Cite claims inline with [S1], [S2], etc. Never invent handles.
-- At the end of your response, append:
+- Cite claims inline with [S1], [S2], etc., even when summarizing documents. Never invent handles.
+- At the end of your response, append raw JSON (no markdown code fences) inside:
 <citations_json>
 [{"handle": "S1", "quote": "exact verbatim substring from S1 (<=25 words)"}]
 </citations_json>`;

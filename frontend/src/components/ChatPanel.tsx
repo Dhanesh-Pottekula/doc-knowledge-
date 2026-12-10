@@ -7,6 +7,7 @@ import {
   Info,
   Send,
   Sparkles,
+  Square,
   Trash2,
 } from 'lucide-react';
 import { SafeMarkdown } from '@/lib/safeMarkdown';
@@ -23,7 +24,9 @@ interface ChatPanelProps {
   streamingContent: string;
   streamStage: 'searching' | 'reranking' | 'generating' | null;
   isStreaming: boolean;
+  activeCitation: VerifiedCitationDTO | null;
   onSendMessage: (content: string) => void;
+  onStopStreaming: () => void;
   onSelectCitation: (citation: VerifiedCitationDTO) => void;
 }
 
@@ -34,7 +37,9 @@ export function ChatPanel({
   streamingContent,
   streamStage,
   isStreaming,
+  activeCitation,
   onSendMessage,
+  onStopStreaming,
   onSelectCitation,
 }: ChatPanelProps) {
   const [input, setInput] = useState('');
@@ -143,12 +148,21 @@ export function ChatPanel({
 
                   {msg.citations.length > 0 && (
                     <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap gap-1.5">
-                      {msg.citations.map((cit) =>
-                        cit.is_source_deleted ? (
+                      {msg.citations.map((cit) => {
+                        const isSelected =
+                          activeCitation?.id !== undefined &&
+                          cit.id !== undefined &&
+                          activeCitation.id === cit.id;
+
+                        return cit.is_source_deleted ? (
                           <button
                             key={cit.citation_index}
                             onClick={() => onSelectCitation(cit)}
-                            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-200"
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition ${
+                              isSelected
+                                ? 'border-slate-500 bg-slate-200 text-slate-800 ring-2 ring-slate-300'
+                                : 'border-slate-200 bg-slate-100 text-slate-500 hover:bg-slate-200'
+                            }`}
                           >
                             <Trash2 className="h-3 w-3" />
                             [{cit.citation_index}] [Source permanently deleted]
@@ -157,13 +171,17 @@ export function ChatPanel({
                           <button
                             key={cit.citation_index}
                             onClick={() => onSelectCitation(cit)}
-                            className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 transition"
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                              isSelected
+                                ? 'border-indigo-500 bg-indigo-100 text-indigo-900 ring-2 ring-indigo-300'
+                                : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                            }`}
                           >
                             [{cit.citation_index}] {cit.document_title} · v
                             {cit.version_number} · p. {cit.page_start}
                           </button>
-                        )
-                      )}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -214,14 +232,25 @@ export function ChatPanel({
             disabled={isStreaming}
             className="flex-1 rounded-xl border border-slate-300 px-4 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-100"
           />
-          <button
-            type="submit"
-            disabled={isStreaming || !input.trim()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition"
-          >
-            <Send className="h-4 w-4" />
-            Send
-          </button>
+          {isStreaming ? (
+            <button
+              type="button"
+              onClick={onStopStreaming}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-900 transition"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+              Stop
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition"
+            >
+              <Send className="h-4 w-4" />
+              Send
+            </button>
+          )}
         </form>
       </div>
     </section>

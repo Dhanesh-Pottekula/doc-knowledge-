@@ -304,6 +304,7 @@ export default function WorkspacePage() {
                 : [...prev, docId]
             )
           }
+          onClearDocScope={() => setSelectedDocIds([])}
           onUploadFile={(file, targetDocId) =>
             void handleUploadFile(file, targetDocId)
           }
@@ -325,7 +326,9 @@ export default function WorkspacePage() {
           streamingContent={streamingContent}
           streamStage={streamStage}
           isStreaming={isStreaming}
+          activeCitation={activeCitation}
           onSendMessage={(txt) => void handleSendMessage(txt)}
+          onStopStreaming={() => abortRef.current?.abort()}
           onSelectCitation={(cit) => setActiveCitation(cit)}
         />
 

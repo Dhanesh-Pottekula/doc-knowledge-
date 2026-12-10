@@ -24,6 +24,7 @@ interface DocumentSidebarProps {
   documents: DocumentWithActiveVersionDTO[];
   selectedDocIds: string[];
   onToggleDocScope: (docId: string) => void;
+  onClearDocScope: () => void;
   onUploadFile: (file: File, targetDocId?: string) => void;
   onOpenOverview: (doc: DocumentWithActiveVersionDTO) => void;
   onRequestDeleteDoc: (doc: DocumentWithActiveVersionDTO) => void;
@@ -51,6 +52,7 @@ export function DocumentSidebar({
   documents,
   selectedDocIds,
   onToggleDocScope,
+  onClearDocScope,
   onUploadFile,
   onOpenOverview,
   onRequestDeleteDoc,
@@ -157,9 +159,17 @@ export function DocumentSidebar({
               Documents ({documents.length})
             </span>
             {selectedDocIds.length > 0 && (
-              <span className="text-[11px] text-indigo-600 font-medium">
-                {selectedDocIds.length} scoped
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-indigo-600 font-medium">
+                  {selectedDocIds.length} scoped
+                </span>
+                <button
+                  onClick={onClearDocScope}
+                  className="text-[10px] text-slate-400 hover:text-slate-700 underline"
+                >
+                  Clear
+                </button>
+              </div>
             )}
           </div>
 

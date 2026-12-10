@@ -216,17 +216,31 @@ def extract_structured_pdf(pdf_bytes: bytes, filename: str) -> Dict[str, Any]:
                 page_items: List[Dict[str, Any]] = []
 
                 found_tables = plumber_page.find_tables()
+                is_borderless_fallback = False
+                if not found_tables:
+                    found_tables = plumber_page.find_tables(
+                        table_settings={
+                            "vertical_strategy": "text",
+                            "horizontal_strategy": "text",
+                            "min_words_vertical": 3,
+                            "min_words_horizontal": 2,
+                        }
+                    )
+                    is_borderless_fallback = True
+
                 for tbl in found_tables:
                     bbox = tuple(float(v) for v in tbl.bbox)
                     raw_grid = tbl.extract()
-                    if not raw_grid or len(raw_grid) < 2:
+                    if not raw_grid or len(raw_grid) < (3 if is_borderless_fallback else 2):
                         continue
                     cleaned_grid = [
                         [_clean_cell(c) for c in row]
                         for row in raw_grid
                         if any(c is not None and str(c).strip() != "" for c in row)
                     ]
-                    if len(cleaned_grid) < 2:
+                    if len(cleaned_grid) < (3 if is_borderless_fallback else 2):
+                        continue
+                    if is_borderless_fallback and len(cleaned_grid[0]) < 2:
                         continue
 
                     headers = cleaned_grid[0]

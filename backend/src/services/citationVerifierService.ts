@@ -98,7 +98,7 @@ export class CitationVerifierService {
     const quoteTokens = normQuote
       .split(/[^a-z0-9.%]+/)
       .filter((t) => t.length > 0);
-    if (quoteTokens.length < 3) return null;
+    if (quoteTokens.length < 2) return null;
 
     const quoteSet = new Set(quoteTokens);
     const lines = verbatim.split('\n');
@@ -149,11 +149,16 @@ export class CitationVerifierService {
 
     prose = this.safetyService.stripEgressVectors(prose);
 
-    // 2. Parse raw citation JSON (with regex fallback)
+    // 2. Parse raw citation JSON (stripping optional markdown fences, with regex fallback)
     const rawEntries: RawCitationEntry[] = [];
     if (tagMatch && tagMatch[1]) {
       try {
-        const parsed = JSON.parse(tagMatch[1].trim()) as unknown;
+        const cleanedJson = tagMatch[1]
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const parsed = JSON.parse(cleanedJson) as unknown;
         if (Array.isArray(parsed)) {
           for (const item of parsed) {
             if (

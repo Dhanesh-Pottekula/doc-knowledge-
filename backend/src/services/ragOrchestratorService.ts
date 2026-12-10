@@ -494,7 +494,7 @@ export class RagOrchestratorService {
             {
               role: 'system',
               content:
-                'Rewrite the follow-up user question into a self-contained standalone search query using the recent conversation context. Return ONLY the rewritten query text, nothing else.',
+                'Rewrite the follow-up user question into a self-contained standalone search query using the recent conversation context. If the question is already self-contained, return it unchanged. Return ONLY the query text, nothing else.',
             },
             {
               role: 'user',
