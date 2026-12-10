@@ -135,10 +135,7 @@ export interface StreamChatHandlers {
     final_content: string;
     citations: VerifiedCitationDTO[];
   }) => void;
-  onDone?: (payload: {
-    message_id: string;
-    telemetry: Record<string, unknown>;
-  }) => void;
+  onDone?: (payload: { message_id: string }) => void;
   onError?: (payload: { code: string; message: string }) => void;
 }
 
@@ -205,12 +202,7 @@ export async function streamChatMessage(
           );
           break;
         case 'done':
-          handlers.onDone?.(
-            parsed as {
-              message_id: string;
-              telemetry: Record<string, unknown>;
-            }
-          );
+          handlers.onDone?.(parsed as { message_id: string });
           break;
         case 'error':
           handlers.onError?.(parsed as { code: string; message: string });

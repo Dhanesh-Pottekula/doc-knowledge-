@@ -3,8 +3,6 @@ import { z } from 'zod';
 
 dotenv.config({ path: process.env.ENV_FILE ?? '.env' });
 
-const ProviderEnum = z.enum(['groq', 'openai']);
-
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -27,19 +25,11 @@ const envSchema = z.object({
   EMBEDDING_DIM: z.coerce.number().int().positive().default(384),
   RERANK_HARD_FLOOR: z.coerce.number().min(0).max(1).default(0.15),
 
-  GROQ_API_KEY: z.string().optional().default(''),
+  GROQ_API_KEY: z.string().min(1, 'GROQ_API_KEY is required'),
   GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
   GROQ_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
-
-  OMNIROUTE_BASE_URL: z.string().url().default('http://localhost:20128/v1'),
-  OMNIROUTE_API_KEY: z.string().default('omniroute-local'),
-
-  CHAT_LLM_PROVIDER: ProviderEnum.default('groq'),
-  CHAT_LLM_MODEL: z.string().default('openai/gpt-oss-20b'),
-  HELPER_LLM_PROVIDER: ProviderEnum.default('groq'),
-  HELPER_LLM_MODEL: z.string().default('qwen/qwen3.8-27b'),
-  EVAL_JUDGE_PROVIDER: ProviderEnum.default('groq'),
-  EVAL_JUDGE_MODEL: z.string().default('openai/gpt-oss-120b'),
+  GROQ_CHAT_MODEL: z.string().default('openai/gpt-oss-20b'),
+  GROQ_HELPER_MODEL: z.string().default('qwen/qwen3.8-27b'),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
@@ -59,20 +49,8 @@ export function getEnv(): AppEnv {
     throw new Error(`Invalid environment configuration: ${formatted}`);
   }
 
-  const env = parsed.data;
-  const usesGroq =
-    env.CHAT_LLM_PROVIDER === 'groq' ||
-    env.HELPER_LLM_PROVIDER === 'groq' ||
-    env.EVAL_JUDGE_PROVIDER === 'groq';
-
-  if (usesGroq && (!env.GROQ_API_KEY || env.GROQ_API_KEY.trim() === '')) {
-    throw new Error(
-      'GROQ_API_KEY is required when any LLM role is configured with provider "groq"'
-    );
-  }
-
-  cachedEnv = env;
-  return env;
+  cachedEnv = parsed.data;
+  return cachedEnv;
 }
 
 export function resetEnvCacheForTests(): void {

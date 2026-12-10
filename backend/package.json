@@ -8,8 +8,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "migrate": "tsx src/db/migrateCli.ts",
-    "test": "vitest run tests/unit",
-    "test:rag": "tsx tests/evals/runAdversarialEvals.ts"
+    "test": "vitest run tests/unit"
   },
   "dependencies": {
     "argon2": "^0.41.1",

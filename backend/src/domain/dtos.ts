@@ -112,7 +112,6 @@ export type ChatSseEvent =
       event: 'done';
       data: {
         message_id: string;
-        telemetry: Record<string, unknown>;
       };
     }
   | { event: 'error'; data: { code: string; message: string } };

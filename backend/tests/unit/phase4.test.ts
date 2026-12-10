@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { extractBaseStem } from '../../src/domain/filenameUtils.js';
-import { OpenAICompatibleLLMClient } from '../../src/gateways/ai/openaiCompatibleLlmClient.js';
-import type { ILLMProvider, LLMRequest } from '../../src/gateways/ai/interfaces.js';
+import { GroqLlmClient } from '../../src/gateways/ai/groqLlmClient.js';
+import type { ILLMProvider } from '../../src/gateways/ai/interfaces.js';
 import {
   HierarchicalTableChunker,
   type IChunkSafetyScanner,
@@ -30,7 +30,6 @@ describe('Phase 4: Gateways, Dual Chunker & Groq Client', () => {
   it('(a) splits oversized Markdown tables on row boundaries and repeats headers on every parent', async () => {
     const chunker = new HierarchicalTableChunker(mockHelperLlm);
     const headers = ['Tier', 'Monthly Uptime', 'Q3 Penalty Credit', 'Escalation Window'];
-    // Create 120 rows so total tokens exceed 1100
     const rows = Array.from({ length: 120 }, (_, i) => [
       `Tier ${i + 1} Enterprise`,
       '99.95%',
@@ -75,25 +74,8 @@ describe('Phase 4: Gateways, Dual Chunker & Groq Client', () => {
     }
   });
 
-  it('(b) creates both table_summary and linearized table_rows children per table parent', async () => {
-    const summaryLlm: ILLMProvider = {
-      complete: async (req: LLMRequest) => {
-        if (req.messages[0]?.content.includes('summarize data tables')) {
-          return { content: 'This table lists SLA tiers, uptime targets, and credit percentages.' };
-        }
-        return {
-          content: JSON.stringify({
-            summary_bullets: ['SLA summary'],
-            topics: ['SLA'],
-          }),
-        };
-      },
-      stream: async function* () {
-        yield { delta: '' };
-      },
-    };
-
-    const chunker = new HierarchicalTableChunker(summaryLlm);
+  it('(b) creates deterministic table_summary and linearized table_rows children per table parent', async () => {
+    const chunker = new HierarchicalTableChunker(mockHelperLlm);
     const parsedDoc: ParsedDocument = {
       page_count: 1,
       table_count: 1,
@@ -132,7 +114,7 @@ describe('Phase 4: Gateways, Dual Chunker & Groq Client', () => {
 
     expect(summaries).toHaveLength(1);
     expect(summaries[0]!.search_text).toContain('[Doc: Acme_MSA.pdf (v2) | Section: SLA Schedule | Page: 14]');
-    expect(summaries[0]!.search_text).toContain('SLA tiers');
+    expect(summaries[0]!.search_text).toContain('Table in SLA Schedule (Page 14) with columns: Support Tier, Uptime, Q3 Credit.');
 
     expect(rowChildren).toHaveLength(1);
     expect(rowChildren[0]!.search_text).toContain(
@@ -149,25 +131,16 @@ describe('Phase 4: Gateways, Dual Chunker & Groq Client', () => {
   });
 
   it('(d) scopes Groq reasoning_effort by model and retries on HTTP 429', async () => {
-    const gptOssClient = new OpenAICompatibleLLMClient({
-      provider: 'groq',
+    const gptOssClient = new GroqLlmClient({
       baseUrl: 'https://api.groq.com/openai/v1',
       apiKey: 'gsk_test',
       model: 'openai/gpt-oss-20b',
       timeoutMs: 5000,
     });
-    const qwenClient = new OpenAICompatibleLLMClient({
-      provider: 'groq',
+    const qwenClient = new GroqLlmClient({
       baseUrl: 'https://api.groq.com/openai/v1',
       apiKey: 'gsk_test',
       model: 'qwen/qwen3.8-27b',
-      timeoutMs: 5000,
-    });
-    const omniClient = new OpenAICompatibleLLMClient({
-      provider: 'openai',
-      baseUrl: 'http://localhost:20128/v1',
-      apiKey: 'omni',
-      model: 'openai/gpt-oss-20b',
       timeoutMs: 5000,
     });
 
@@ -179,12 +152,7 @@ describe('Phase 4: Gateways, Dual Chunker & Groq Client', () => {
       qwenClient.buildRequestBody({ messages: [{ role: 'user', content: 'hi' }] }, false)
         .reasoning_effort
     ).toBe('none');
-    expect(
-      omniClient.buildRequestBody({ messages: [{ role: 'user', content: 'hi' }] }, false)
-        .reasoning_effort
-    ).toBeUndefined();
 
-    // Test 429 retry-after backoff
     let calls = 0;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       calls += 1;

@@ -18,6 +18,3 @@ frontend/.next/
 frontend/out/
 *.log
 .DS_Store
-
-# Eval outputs
-backend/tests/evals/results/*.jsonl

@@ -22,9 +22,7 @@ export interface ContextTurn {
 
 export interface ConversationContext {
   conversation: ConversationEntity;
-  compactedSummary: string | null;
   recentTurns: ContextTurn[];
-  uncompactedTokenEstimate: number;
 }
 
 export interface CitationInsertInput {
@@ -226,7 +224,7 @@ export class ChatRepository extends BaseRepository {
   async getConversationContext(
     client: PoolClient,
     convId: string,
-    tailLimit = 4
+    tailLimit = 6
   ): Promise<ConversationContext | null> {
     const conv = await this.findConversationById(client, convId);
     if (!conv) return null;
@@ -268,25 +266,9 @@ export class ChatRepository extends BaseRepository {
         created_at: r.created_at,
       }));
 
-    // Estimate uncompacted tokens for background compactor decision
-    const uncompactedRes = await this.queryOne<{ total_chars: string }>(
-      client,
-      `SELECT COALESCE(SUM(char_length(content)), 0)::text AS total_chars
-       FROM messages
-       WHERE conversation_id = $1
-         AND (
-           $2::uuid IS NULL
-           OR created_at > (SELECT created_at FROM messages WHERE id = $2::uuid)
-         )`,
-      [convId, conv.compacted_up_to_message_id]
-    );
-    const totalChars = Number(uncompactedRes?.total_chars ?? 0);
-
     return {
       conversation: conv,
-      compactedSummary: conv.compacted_summary,
       recentTurns,
-      uncompactedTokenEstimate: Math.ceil(totalChars / 4),
     };
   }
 
@@ -327,24 +309,17 @@ export class ChatRepository extends BaseRepository {
       conversationId: string;
       content: string;
       isAbstention: boolean;
-      telemetry: Record<string, unknown>;
       citations: CitationInsertInput[];
     }
   ): Promise<{ message: MessageEntity; savedCitations: VerifiedCitationDTO[] }> {
     const message = await this.queryOne<MessageEntity>(
       client,
       `INSERT INTO messages (
-         user_id, conversation_id, role, content, is_abstention, retrieval_telemetry_json
+         user_id, conversation_id, role, content, is_abstention
        )
-       VALUES ($1, $2, 'assistant', $3, $4, $5::jsonb)
+       VALUES ($1, $2, 'assistant', $3, $4)
        RETURNING *`,
-      [
-        input.userId,
-        input.conversationId,
-        input.content,
-        input.isAbstention,
-        JSON.stringify(input.telemetry),
-      ]
+      [input.userId, input.conversationId, input.content, input.isAbstention]
     );
     if (!message) throw new Error('Failed to save assistant message');
 
@@ -429,21 +404,6 @@ export class ChatRepository extends BaseRepository {
     client: PoolClient,
     documentId: string
   ): Promise<number> {
-    // Clear compacted_summary on any conversation that cited this deleted document
-    await client.query(
-      `UPDATE conversations c
-       SET compacted_summary = NULL,
-           compacted_up_to_message_id = NULL
-       WHERE EXISTS (
-         SELECT 1
-         FROM messages m
-         JOIN message_citations mc ON mc.message_id = m.id
-         WHERE m.conversation_id = c.id
-           AND mc.document_id = $1
-       )`,
-      [documentId]
-    );
-
     const res = await client.query(
       `UPDATE message_citations
        SET document_id = NULL,
@@ -458,77 +418,5 @@ export class ChatRepository extends BaseRepository {
       [documentId]
     );
     return res.rowCount ?? 0;
-  }
-
-  async getMessagesForCompaction(
-    client: PoolClient,
-    convId: string,
-    afterMessageId: string | null,
-    hotTailCount = 4
-  ): Promise<{
-    previousSummary: string | null;
-    sliceToCompact: Array<{ id: string; role: MessageRole; content: string }>;
-    snapshotEndMessageId: string | null;
-  }> {
-    const conv = await this.findConversationById(client, convId);
-    if (!conv) {
-      return {
-        previousSummary: null,
-        sliceToCompact: [],
-        snapshotEndMessageId: null,
-      };
-    }
-
-    const allUncompacted = await this.query<{
-      id: string;
-      role: MessageRole;
-      content: string;
-    }>(
-      client,
-      `SELECT id, role, content
-       FROM messages
-       WHERE conversation_id = $1
-         AND (
-           $2::uuid IS NULL
-           OR created_at > (SELECT created_at FROM messages WHERE id = $2::uuid)
-         )
-       ORDER BY created_at ASC`,
-      [convId, afterMessageId]
-    );
-
-    if (allUncompacted.length <= hotTailCount) {
-      return {
-        previousSummary: conv.compacted_summary,
-        sliceToCompact: [],
-        snapshotEndMessageId: null,
-      };
-    }
-
-    const sliceToCompact = allUncompacted.slice(
-      0,
-      allUncompacted.length - hotTailCount
-    );
-    const lastMsg = sliceToCompact[sliceToCompact.length - 1];
-
-    return {
-      previousSummary: conv.compacted_summary,
-      sliceToCompact,
-      snapshotEndMessageId: lastMsg ? lastMsg.id : null,
-    };
-  }
-
-  async updateCompactedSummary(
-    client: PoolClient,
-    convId: string,
-    summary: string,
-    upToMessageId: string
-  ): Promise<void> {
-    await client.query(
-      `UPDATE conversations
-       SET compacted_summary = $2,
-           compacted_up_to_message_id = $3
-       WHERE id = $1`,
-      [convId, summary, upToMessageId]
-    );
   }
 }

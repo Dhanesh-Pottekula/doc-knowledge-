@@ -117,8 +117,6 @@ CREATE TABLE IF NOT EXISTS conversations (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id                     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title                       TEXT NOT NULL DEFAULT 'New Chat',
-    compacted_summary           TEXT,
-    compacted_up_to_message_id  UUID,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -131,7 +129,6 @@ CREATE TABLE IF NOT EXISTS messages (
     content                     TEXT NOT NULL,
     is_abstention               BOOLEAN NOT NULL DEFAULT FALSE,
     scoped_document_ids_json    JSONB,
-    retrieval_telemetry_json    JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

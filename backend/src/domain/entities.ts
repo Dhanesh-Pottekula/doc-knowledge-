@@ -89,8 +89,6 @@ export interface ConversationEntity {
   id: string;
   user_id: string;
   title: string;
-  compacted_summary: string | null;
-  compacted_up_to_message_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -103,7 +101,6 @@ export interface MessageEntity {
   content: string;
   is_abstention: boolean;
   scoped_document_ids_json: string[] | null;
-  retrieval_telemetry_json: Record<string, unknown>;
   created_at: Date;
 }
 

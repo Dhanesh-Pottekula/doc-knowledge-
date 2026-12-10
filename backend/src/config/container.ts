@@ -12,21 +12,30 @@ import { SidecarPdfParser } from '../gateways/parsers/sidecarPdfParser.js';
 import { DocxParser } from '../gateways/parsers/docxParser.js';
 import { PlainTextParser } from '../gateways/parsers/plainTextParser.js';
 import { DocumentParserRegistry } from '../gateways/parsers/parserRegistry.js';
-import { createAIProviders, type AIProviders } from '../gateways/ai/providerFactory.js';
+import { GroqLlmClient } from '../gateways/ai/groqLlmClient.js';
+import { SidecarEmbeddingClient } from '../gateways/ai/sidecarEmbeddingClient.js';
+import { SidecarRerankerClient } from '../gateways/ai/sidecarRerankerClient.js';
+import type {
+  IEmbeddingProvider,
+  ILLMProvider,
+  IRerankerProvider,
+} from '../gateways/ai/interfaces.js';
 import { HierarchicalTableChunker } from '../gateways/chunker/hierarchicalTableChunker.js';
 import { AuthService } from '../services/authService.js';
 import { PromptSafetyService } from '../services/promptSafetyService.js';
 import { CitationVerifierService } from '../services/citationVerifierService.js';
 import { IngestionPipelineService } from '../services/ingestionPipelineService.js';
 import { DocumentService } from '../services/documentService.js';
-import { ChatContextCompactor } from '../services/chatContextCompactor.js';
 import { RagOrchestratorService } from '../services/ragOrchestratorService.js';
 
 export interface AppContainer {
   env: AppEnv;
   pool: Pool;
   txManager: TenantTransactionManager;
-  aiProviders: AIProviders;
+  chatLlm: ILLMProvider;
+  helperLlm: ILLMProvider;
+  embeddingProvider: IEmbeddingProvider;
+  rerankerProvider: IRerankerProvider;
   userRepo: UserRepository;
   docRepo: DocumentRepository;
   versionRepo: DocumentVersionRepository;
@@ -37,21 +46,32 @@ export interface AppContainer {
   citationVerifier: CitationVerifierService;
   ingestionPipeline: IngestionPipelineService;
   documentService: DocumentService;
-  compactor: ChatContextCompactor;
   ragOrchestrator: RagOrchestratorService;
 }
 
-export function createContainer(
-  env: AppEnv,
-  overrides?: Partial<AIProviders>
-): AppContainer {
+export function createContainer(env: AppEnv): AppContainer {
   const pool = createAppPool(env.DATABASE_APP_URL);
   const txManager = new TenantTransactionManager(pool, env.APP_DB_USER);
 
-  const aiProviders: AIProviders = {
-    ...createAIProviders(env),
-    ...overrides,
-  };
+  const chatLlm = new GroqLlmClient({
+    baseUrl: env.GROQ_BASE_URL,
+    apiKey: env.GROQ_API_KEY,
+    model: env.GROQ_CHAT_MODEL,
+    timeoutMs: env.GROQ_TIMEOUT_MS,
+  });
+
+  const helperLlm = new GroqLlmClient({
+    baseUrl: env.GROQ_BASE_URL,
+    apiKey: env.GROQ_API_KEY,
+    model: env.GROQ_HELPER_MODEL,
+    timeoutMs: env.GROQ_TIMEOUT_MS,
+  });
+
+  const embeddingProvider = new SidecarEmbeddingClient(env.ML_SIDECAR_URL, 64);
+  const rerankerProvider = new SidecarRerankerClient(
+    env.ML_SIDECAR_URL,
+    env.RERANK_HARD_FLOOR
+  );
 
   const userRepo = new UserRepository();
   const docRepo = new DocumentRepository();
@@ -68,7 +88,7 @@ export function createContainer(
 
   const safetyService = new PromptSafetyService();
   const citationVerifier = new CitationVerifierService(safetyService);
-  const chunker = new HierarchicalTableChunker(aiProviders.helperLlm);
+  const chunker = new HierarchicalTableChunker(helperLlm);
 
   const authService = new AuthService(txManager, userRepo, env.JWT_SECRET);
   const ingestionPipeline = new IngestionPipelineService(
@@ -76,7 +96,7 @@ export function createContainer(
     fileStorage,
     parserRegistry,
     chunker,
-    aiProviders.embeddingProvider,
+    embeddingProvider,
     versionRepo,
     chunkRepo,
     safetyService
@@ -89,29 +109,26 @@ export function createContainer(
     fileStorage,
     ingestionPipeline
   );
-  const compactor = new ChatContextCompactor(
-    txManager,
-    chatRepo,
-    aiProviders.helperLlm
-  );
   const ragOrchestrator = new RagOrchestratorService(
     txManager,
     chunkRepo,
     chatRepo,
-    aiProviders.embeddingProvider,
-    aiProviders.rerankerProvider,
-    aiProviders.chatLlm,
-    aiProviders.helperLlm,
+    embeddingProvider,
+    rerankerProvider,
+    chatLlm,
+    helperLlm,
     safetyService,
-    citationVerifier,
-    compactor
+    citationVerifier
   );
 
   return {
     env,
     pool,
     txManager,
-    aiProviders,
+    chatLlm,
+    helperLlm,
+    embeddingProvider,
+    rerankerProvider,
     userRepo,
     docRepo,
     versionRepo,
@@ -122,7 +139,6 @@ export function createContainer(
     citationVerifier,
     ingestionPipeline,
     documentService,
-    compactor,
     ragOrchestrator,
   };
 }

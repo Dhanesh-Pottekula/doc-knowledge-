@@ -163,21 +163,6 @@ export class DocumentVersionRepository extends BaseRepository {
       `UPDATE documents SET updated_at = NOW() WHERE id = $1`,
       [documentId]
     );
-
-    // 7. Invalidate compacted_summary for any conversation that previously cited this document
-    await client.query(
-      `UPDATE conversations c
-       SET compacted_summary = NULL,
-           compacted_up_to_message_id = NULL
-       WHERE EXISTS (
-         SELECT 1
-         FROM messages m
-         JOIN message_citations mc ON mc.message_id = m.id
-         WHERE m.conversation_id = c.id
-           AND mc.document_id = $1
-       )`,
-      [documentId]
-    );
   }
 
   async listByDocument(

@@ -56,11 +56,10 @@ describe('Phase 5: PromptSafetyService & CitationVerifierService', () => {
     expect(sanitized).toContain('[blocked-image]');
   });
 
-  it('builds 3-block sandboxed prompt with >1024-tok static prefix and outdated Block 2 tags', () => {
+  it('builds sandboxed prompt with Spotlighting and outdated turn tags', () => {
     const p = makeParent({ injection_risk_flag: true });
     const handleMap = new Map([['S1', p]]);
     const req = safety.buildSandboxedPrompt({
-      compactedSummary: null,
       recentTurns: [
         {
           id: 'm1',
@@ -75,11 +74,8 @@ describe('Phase 5: PromptSafetyService & CitationVerifierService', () => {
       question: 'What is the refund window now?',
     });
 
-    // Block 1 should be substantial (> 3500 chars / > 1000 tokens)
-    expect(req.messages[0]!.content.length).toBeGreaterThan(3200);
-    // Block 2 should mark outdated turn
+    expect(req.messages[0]!.content).toContain('Near-Miss Rule');
     expect(req.messages[1]!.content).toContain('[OUTDATED — DO NOT REUSE FACTS]');
-    // Block 3 should spotlight flagged source
     expect(req.messages[2]!.content).toContain('spotlighting="active"');
     expect(req.messages[2]!.content).toContain('Tier^2^Enterprise');
   });

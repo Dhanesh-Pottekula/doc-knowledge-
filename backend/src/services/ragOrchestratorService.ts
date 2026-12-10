@@ -13,7 +13,6 @@ import type {
 import type { ChatRepository, ContextTurn } from '../repositories/chatRepository.js';
 import type { PromptSafetyService } from './promptSafetyService.js';
 import type { CitationVerifierService } from './citationVerifierService.js';
-import type { ChatContextCompactor } from './chatContextCompactor.js';
 import type { ChatSseEvent } from '../domain/dtos.js';
 import { NotFoundError } from '../domain/errors.js';
 
@@ -96,8 +95,7 @@ export class RagOrchestratorService {
     private readonly chatLlm: ILLMProvider,
     private readonly helperLlm: ILLMProvider,
     private readonly safetyService: PromptSafetyService,
-    private readonly citationVerifier: CitationVerifierService,
-    private readonly compactor: ChatContextCompactor
+    private readonly citationVerifier: CitationVerifierService
   ) {}
 
   async *askStreaming(
@@ -107,15 +105,14 @@ export class RagOrchestratorService {
     scopeDocIds?: string[],
     signal?: AbortSignal
   ): AsyncIterable<ChatSseEvent> {
-    const tStart = Date.now();
     const trimmedQuestion = question.trim();
 
-    // 1. Verify conv ownership, save user message, load context & ready doc count
+    // 1. Verify conv ownership, save user message, load last 6 turns & ready doc count
     const setup = await this.txManager.runAsTenant(userId, async (client) => {
       const ctx = await this.chatRepo.getConversationContext(
         client,
         conversationId,
-        4
+        6
       );
       if (!ctx) {
         throw new NotFoundError('Conversation not found');
@@ -150,7 +147,6 @@ export class RagOrchestratorService {
           conversationId,
           content: noDocsMsg,
           isAbstention: true,
-          telemetry: { reason: 'no_ready_documents', total_ms: Date.now() - tStart },
           citations: [],
         })
       );
@@ -160,10 +156,7 @@ export class RagOrchestratorService {
       };
       yield {
         event: 'done',
-        data: {
-          message_id: saved.message.id,
-          telemetry: { total_ms: Date.now() - tStart },
-        },
+        data: { message_id: saved.message.id },
       };
       return;
     }
@@ -172,14 +165,12 @@ export class RagOrchestratorService {
 
     // 2. Rewrite follow-up into standalone query if history > 0
     let standaloneQuery = trimmedQuestion;
-    let queryWasRewritten = false;
     if (setup.ctx.recentTurns.length > 0) {
       standaloneQuery = await this.rewriteQueryIfNeeded(
         trimmedQuestion,
         setup.ctx.recentTurns,
         signal
       );
-      queryWasRewritten = standaloneQuery !== trimmedQuestion;
     }
 
     if (signal?.aborted) return;
@@ -212,11 +203,6 @@ export class RagOrchestratorService {
           conversationId,
           content: ABSTENTION_DEFAULT_MESSAGE,
           isAbstention: true,
-          telemetry: {
-            reason: 'zero_hybrid_hits',
-            query_was_rewritten: queryWasRewritten,
-            total_ms: Date.now() - tStart,
-          },
           citations: [],
         })
       );
@@ -226,10 +212,7 @@ export class RagOrchestratorService {
       };
       yield {
         event: 'done',
-        data: {
-          message_id: saved.message.id,
-          telemetry: { total_ms: Date.now() - tStart, top_score: 0 },
-        },
+        data: { message_id: saved.message.id },
       };
       return;
     }
@@ -273,13 +256,6 @@ export class RagOrchestratorService {
           conversationId,
           content: ABSTENTION_DEFAULT_MESSAGE,
           isAbstention: true,
-          telemetry: {
-            reason: 'below_rerank_floor',
-            top_score: topScore,
-            floor: abstentionFloor,
-            reranker_fallback: rerankFallback,
-            total_ms: Date.now() - tStart,
-          },
           citations: [],
         })
       );
@@ -289,10 +265,7 @@ export class RagOrchestratorService {
       };
       yield {
         event: 'done',
-        data: {
-          message_id: saved.message.id,
-          telemetry: { total_ms: Date.now() - tStart, top_score: topScore },
-        },
+        data: { message_id: saved.message.id },
       };
       return;
     }
@@ -341,10 +314,9 @@ export class RagOrchestratorService {
       handleMap.set(`S${idx + 1}`, p);
     });
 
-    // 8. Build 3-Block Sandboxed Prompt & Stream from Groq
+    // 8. Build Sandboxed Prompt & Stream from Groq
     yield { event: 'status', data: { stage: 'generating' } };
     const llmRequest = this.safetyService.buildSandboxedPrompt({
-      compactedSummary: setup.ctx.compactedSummary,
       recentTurns: setup.ctx.recentTurns,
       parents: selectedParents,
       handleMap,
@@ -400,7 +372,6 @@ export class RagOrchestratorService {
 
     // 10. Verify Citations & Apply Post-LLM Gate
     const verified = this.citationVerifier.extractAndVerify(rawAnswer, handleMap);
-    const totalMs = Date.now() - tStart;
 
     if (verified.verificationFailed) {
       const saved = await this.txManager.runAsTenant(userId, (client) =>
@@ -409,11 +380,6 @@ export class RagOrchestratorService {
           conversationId,
           content: POST_VERIFY_ABSTENTION_MESSAGE,
           isAbstention: true,
-          telemetry: {
-            reason: 'post_llm_verification_failed',
-            top_score: topScore,
-            total_ms: totalMs,
-          },
           citations: [],
         })
       );
@@ -426,10 +392,7 @@ export class RagOrchestratorService {
       };
       yield {
         event: 'done',
-        data: {
-          message_id: saved.message.id,
-          telemetry: { total_ms: totalMs, top_score: topScore },
-        },
+        data: { message_id: saved.message.id },
       };
       return;
     }
@@ -440,13 +403,6 @@ export class RagOrchestratorService {
         conversationId,
         content: verified.finalContent,
         isAbstention: verified.isSelfAbstention,
-        telemetry: {
-          top_score: topScore,
-          query_was_rewritten: queryWasRewritten,
-          reranker_fallback: rerankFallback,
-          parents_used: selectedParents.length,
-          total_ms: totalMs,
-        },
         citations: verified.citations,
       })
     );
@@ -472,18 +428,8 @@ export class RagOrchestratorService {
 
     yield {
       event: 'done',
-      data: {
-        message_id: persisted.message.id,
-        telemetry: { total_ms: totalMs, top_score: topScore },
-      },
+      data: { message_id: persisted.message.id },
     };
-
-    // 11. Trigger async background compaction if needed (0ms live delay)
-    this.compactor.maybeSchedule(
-      userId,
-      conversationId,
-      setup.ctx.uncompactedTokenEstimate
-    );
   }
 
   private selectParentsWithDiversity(
@@ -503,7 +449,6 @@ export class RagOrchestratorService {
     const selectedIds = new Set<string>();
     let totalTokens = 0;
 
-    // Multi-doc diversity floor: ensure up to 2 parents per matched doc when comparing multiple docs
     if (distinctDocs.size > 1) {
       const perDocCount = new Map<string, number>();
       for (const p of sorted) {

@@ -6,10 +6,7 @@ import type {
   LLMStreamDelta,
 } from './interfaces.js';
 
-export type LlmProviderType = 'groq' | 'openai';
-
-export interface OpenAICompatibleConfig {
-  provider: LlmProviderType;
+export interface GroqClientConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -46,8 +43,8 @@ function parseRetryAfterMs(headerVal: string | null, attempt: number): number {
   return BACKOFF_MS[attempt] ?? 8000;
 }
 
-export class OpenAICompatibleLLMClient implements ILLMProvider {
-  constructor(private readonly config: OpenAICompatibleConfig) {}
+export class GroqLlmClient implements ILLMProvider {
+  constructor(private readonly config: GroqClientConfig) {}
 
   buildRequestBody(
     payload: LLMRequest,
@@ -64,13 +61,10 @@ export class OpenAICompatibleLLMClient implements ILLMProvider {
       body.max_tokens = payload.maxTokens;
     }
 
-    // Scope Groq-specific reasoning_effort strictly to Groq provider + model family
-    if (this.config.provider === 'groq') {
-      if (this.config.model.includes('gpt-oss')) {
-        body.reasoning_effort = 'low';
-      } else if (this.config.model.includes('qwen3.8')) {
-        body.reasoning_effort = 'none';
-      }
+    if (this.config.model.includes('gpt-oss')) {
+      body.reasoning_effort = 'low';
+    } else if (this.config.model.includes('qwen3.8')) {
+      body.reasoning_effort = 'none';
     }
 
     return body;
@@ -115,7 +109,7 @@ export class OpenAICompatibleLLMClient implements ILLMProvider {
         if (!res.ok) {
           const errText = await res.text().catch(() => '');
           throw new ExternalServiceError(
-            `LLM provider (${this.config.provider}/${this.config.model}) returned HTTP ${res.status}: ${errText.slice(0, 300)}`,
+            `Groq (${this.config.model}) returned HTTP ${res.status}: ${errText.slice(0, 300)}`,
             'LLM_UNAVAILABLE'
           );
         }
@@ -127,7 +121,7 @@ export class OpenAICompatibleLLMClient implements ILLMProvider {
         lastError = err;
 
         if (signal?.aborted) {
-          throw new Error('LLM request aborted');
+          throw new Error('Groq request aborted');
         }
         if (err instanceof ExternalServiceError) {
           throw err;
@@ -140,7 +134,7 @@ export class OpenAICompatibleLLMClient implements ILLMProvider {
     }
 
     throw new ExternalServiceError(
-      `LLM request failed after retries: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+      `Groq request failed after retries: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
       'LLM_UNAVAILABLE'
     );
   }
@@ -180,7 +174,7 @@ export class OpenAICompatibleLLMClient implements ILLMProvider {
 
     if (!res.body) {
       throw new ExternalServiceError(
-        'LLM stream response missing body',
+        'Groq stream response missing body',
         'LLM_UNAVAILABLE'
       );
     }
