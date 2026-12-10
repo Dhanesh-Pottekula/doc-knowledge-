@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: virallens-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-virallens}
+      POSTGRES_USER: ${POSTGRES_USER:-db_migrator}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-migrator_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-db_migrator} -d ${POSTGRES_DB:-virallens}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  ml-sidecar:
+    build:
+      context: ./ml-sidecar
+      dockerfile: Dockerfile
+    container_name: virallens-ml-sidecar
+    ports:
+      - "8001:8001"
+    volumes:
+      - ml_cache:/root/.cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: virallens-backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: ${PORT:-4000}
+      DATABASE_MIGRATOR_URL: postgresql://${POSTGRES_USER:-db_migrator}:${POSTGRES_PASSWORD:-migrator_dev_password}@postgres:5432/${POSTGRES_DB:-virallens}
+      DATABASE_APP_URL: postgresql://${APP_DB_USER:-app_user}:${APP_DB_PASSWORD:-app_user_dev_password}@postgres:5432/${POSTGRES_DB:-virallens}
+      ML_SIDECAR_URL: http://ml-sidecar:8001
+      STORAGE_ROOT: /app/storage
+    ports:
+      - "4000:4000"
+    volumes:
+      - uploads_data:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ml-sidecar:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: virallens-frontend
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:4000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  ml_cache:
+  uploads_data:

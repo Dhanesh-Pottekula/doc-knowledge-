@@ -1,0 +1,23 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Build & runtime outputs
+backend/dist/
+backend/storage/
+storage/
+frontend/.next/
+frontend/out/
+*.log
+.DS_Store
+
+# Eval outputs
+backend/tests/evals/results/*.jsonl
