@@ -158,10 +158,15 @@ export class DocumentVersionRepository extends BaseRepository {
       [newVersionId]
     );
 
-    // 6. Touch document updated_at
+    // 6. Update document title, normalized_filename, and updated_at to match the newly activated version
     await client.query(
-      `UPDATE documents SET updated_at = NOW() WHERE id = $1`,
-      [documentId]
+      `UPDATE documents d
+       SET title = dv.original_filename,
+           normalized_filename = LOWER(TRIM(dv.original_filename)),
+           updated_at = NOW()
+       FROM document_versions dv
+       WHERE d.id = $1 AND dv.id = $2`,
+      [documentId, newVersionId]
     );
   }
 

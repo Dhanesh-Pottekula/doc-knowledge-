@@ -1334,3 +1334,242 @@ virallens-doc-chat/
             └── EvidenceDrawer.tsx                 # Verbatim parent excerpt/table with highlighted span + PDF `#page=N` jump
 
 ```
+
+### 7.2 Exact Local Run & Verification Commands
+
+**1. Configure Environment (Zero Secrets Committed)**
+
+```bash
+cp .env.example .env
+# Fill in: GROQ_API_KEY, GEMINI_API_KEY, JWT_SECRET (and optional COHERE_API_KEY / JINA_API_KEY)
+
+```
+
+**2. One-Command Full-Stack Launch (Reviewer Experience)**
+
+```bash
+docker compose up --build
+# Postgres 17 (pgvector 0.8+) → :5432
+# Python Layout Parser Sidecar → :8001
+# Express TypeScript Backend   → :4000  (auto-runs migrations + RLS verification)
+# Next.js Tailwind Frontend    → :3000  (open http://localhost:3000)
+
+```
+
+**3. Local Hot-Reload Development (Optional — Without Dockerizing Node)**
+
+```bash
+# Terminal 1: Start Postgres (pgvector) + Python Parser Sidecar
+docker compose up postgres parser-sidecar
+
+# Terminal 2: Migrate & run Express backend (:4000)
+cd backend && npm install && npm run migrate && npm run dev
+
+# Terminal 3: Run Next.js frontend (:3000)
+cd frontend && npm install && npm run dev
+
+```
+
+**4. Run Unit Tests & 7-Scenario Adversarial Verification Suite**
+
+```bash
+cd backend
+npm test                                                   # Fast unit tests (chunker, RRF, Spotlighting, span verifier)
+npm run test:rag -- --tag v1-baseline                      # Full 7-scenario live adversarial suite against test DB
+npm run test:rag -- --tag v2-post-fix --compare tests/evals/results/summary_v1-baseline.json
+
+```
+
+---
+
+Next, would you like me to generate the companion **`IMPLEMENTATION_PLAN.md`** (broken into sequential, coding-agent-ready build phases with exact file-by-file instructions and verification gates) and your **`CLAUDE.md`** (the coding standards & AI setup file required in the ViralLens submission)?
+
+
+
+
+
+Here are **6 clean, stage-by-stage visual maps** matching your exact **final Groq-only ViralLens architecture** (zero OmniRoute, zero Gemini, zero eval/compactor bloat). Every diagram is copy-paste ready for `README.md`, VS Code Markdown Preview, or **[mermaid.live](https://mermaid.live)** (where you can click **Full Screen** or export crisp PNG/SVG slides to show during your video).
+
+---
+
+### Map 1 — System Architecture Overview *(Show at 0:00 – 1:00)*
+
+Shows the 4 components, single-origin proxy, Clean Architecture layers, and the exact 3 places Groq runs.
+
+```mermaid
+flowchart TB
+    subgraph Client["1. Next.js + Tailwind (:3000) — Single Origin"]
+        UI["Auth · Doc Library · Streaming Chat<br/>Highlighted Evidence Drawer · PDF #page=N Viewer"]
+        PROXY["/api/* Proxy Route<br/>(Same-Origin HttpOnly Cookies + Unbuffered SSE)"]
+        UI --> PROXY
+    end
+
+    subgraph Express["2. Express TypeScript API (:4000) — Clean Architecture"]
+        MW["Middleware: AuthGuard (JWT) · Zod · Magic-Byte Guard · ErrorHandler"]
+        CTRL["Thin Controllers (Zero Business Logic / Zero SQL)"]
+        SVC["Services: Auth · Document · IngestionPipeline<br/>RagOrchestrator · PromptSafety · CitationVerifier"]
+        REPO["Tenant-Scoped Repositories<br/>(TenantTransactionManager → SET LOCAL app.current_user_id)"]
+        MW --> CTRL --> SVC --> REPO
+    end
+
+    subgraph Sidecar["3. Python ML Sidecar (:8001) — 100% Local CPU"]
+        PARSE["PDF Parser: PyMuPDF4LLM + pdfplumber<br/>(GFM Tables · Cross-Page Stitcher · Scanned Check)"]
+        EMB["Local ONNX Embeddings<br/>BAAI/bge-small-en-v1.5 (384-dim)"]
+        RERANK["Local ONNX Cross-Encoder<br/>ms-marco-MiniLM-L-6-v2"]
+    end
+
+    subgraph Data["4. Single ACID Store + Private Disk"]
+        PG[("PostgreSQL 17 + pgvector 0.8+<br/>FORCE ROW LEVEL SECURITY (app_user)<br/>Docs · Versions · Parents · Children (HNSW + GIN FTS) · Chats")]
+        DISK[("Private Disk Storage<br/>storage/{userId}/{docId}/{verId}/")]
+    end
+
+    subgraph Groq["Groq Cloud (ONLY External API Key)"]
+        G_CHAT["openai/gpt-oss-20b<br/>(Live Streaming Answers)"]
+        G_HELP["qwen/qwen3.8-27b<br/>(Doc Overview + Turn 2+ Query Rewrite)"]
+    end
+
+    PROXY -- "REST + SSE" --> MW
+    SVC --> PARSE & EMB & RERANK
+    SVC --> DISK
+    SVC --> G_CHAT & G_HELP
+    REPO --> PG
+
+```
+
+---
+
+### Map 2 — Stage 1: Upload, Table Parsing & Parent-Child Storage *(Show at 1:00 – 1:25)*
+
+Shows how messy table-heavy PDFs are parsed, split into Parent + Child chunks, and indexed without freezing the UI.
+
+```mermaid
+flowchart TD
+    A["User Uploads PDF / DOCX / MD / TXT"] --> B["UploadGuard: Verify Magic Bytes (%PDF-),<br/>Cap 25MB & Compute SHA-256"]
+    B --> C{"Same filename or base_stem<br/>exists? (e.g. Policy_v1 vs Policy_v2)"}
+    C -->|Yes & mode unset| C1["HTTP 409 VERSION_CONFLICT<br/>UI Modal: 'Upload as v2' or 'Keep Separate'"]
+    C -->|No / Resolved| D["Lock Document Row FOR UPDATE<br/>Save Binary to Private Folder<br/>Insert Version (status='queued', is_active=FALSE)"]
+    D --> E["Return HTTP 202 Accepted Immediately<br/>(UI Polls Live Stage Pill)"]
+
+    D -.->|Async Queue + AbortController| F["1. Python Sidecar Parses PDF<br/>• Lossless GFM Markdown Tables (pdfplumber)<br/>• Cross-Page Table Stitcher<br/>• Per-Page Scanned & Encrypted PDF Check"]
+    F --> G{"100% Scanned or<br/>Encrypted PDF?"}
+    G -->|Yes| G1["Mark Version 'failed' With Clear Message<br/>(Existing v1 Stays Active & Untouched)"]
+    G -->|No| H["2. HierarchicalTableChunker (Pure TS)<br/>• Parent Chunks: Full Sections (~900 tok) +<br/>  Intact / Header-Repeating Markdown Tables<br/>• Child Chunks: ~220-tok Prose Windows +<br/>  Deterministic Table Summary + Row Slices<br/>• Prepend Contextual Header [Doc | vN | Section | Page]"]
+    H --> I["3. Non-Destructive Injection Scan (Tag Only)<br/>+ 1 Sandboxed Groq qwen3.8-27b Call<br/>for 'What's Inside' Overview"]
+    I --> J["4. Local ONNX Batch Embeddings (384-dim)<br/>Zero API Cost · Zero Rate Limits"]
+    J --> K["5. Single ACID PostgreSQL Transaction<br/>Insert Parents & Children (HNSW + Dual FTS)<br/>Activate Version → Status: Ready"]
+
+```
+
+---
+
+### Map 3 — Stage 2: Hybrid RAG Retrieval, Abstention & Verified Citations *(Show at 1:25 – 1:55)*
+
+Shows the exact question-to-answer pipeline, pre-LLM abstention gate, Groq streaming, and quote-to-span highlighting.
+
+```mermaid
+flowchart TD
+    Q["User Question + Optional Doc Scope"] --> T{"Turn 2+ Follow-Up?"}
+    T -->|Yes| RW["Groq qwen3.8-27b<br/>Rewrite to Standalone Query"]
+    T -->|No — Turn 1| EMB["Local ONNX Embed Query (384-dim)<br/>(0ms Rewrite Overhead)"]
+    RW --> EMB
+
+    EMB --> TX["PostgreSQL RLS Transaction<br/>SET LOCAL app.current_user_id<br/>SET LOCAL hnsw.iterative_scan = relaxed_order"]
+    TX --> DENSE["Dense Vector Top-25<br/>(pgvector HNSW · is_active=TRUE)"]
+    TX --> SPARSE["Sparse Keyword Top-25<br/>(Dual english + simple FTS · is_active=TRUE)"]
+
+    DENSE & SPARSE --> RRF["Reciprocal Rank Fusion (k=60)<br/>Merge → Top 20 Distinct Child Chunks"]
+    RRF --> RR["Local ONNX Cross-Encoder Reranker<br/>Calibrated Relevance Score [0.0 to 1.0]"]
+
+    RR --> GATE{"0 Hits OR<br/>Top Score below 0.15?"}
+    GATE -->|Yes — Pre-LLM Gate| REF["Instant Honest Refusal<br/>(0 Groq Calls · Zero Hallucination)"]
+    GATE -->|No — Confident| EXP["Permission-Safe Parent Expansion<br/>Max Child Score + Multi-Doc Diversity Floor<br/>Pull Full Intact Tables (Up to 6 Parents / 4.5K tok)"]
+
+    EXP --> PROMPT["PromptSafetyService Builds 3-Block Prompt<br/>• Grounding + Near-Miss 'Tier 4' Rule<br/>• Last 6 Turns (Outdated Citations Tagged)<br/>• Escaped &lt;untrusted_source&gt; + Spotlighting"]
+    PROMPT --> GROQ["Groq openai/gpt-oss-20b (SSE Stream)<br/>20-Char Tail Buffer Hides &lt;citations_json&gt;"]
+    GROQ --> VER["CitationVerifierService (Pure TS)<br/>1. Drop Fake Handles (only S1..Sk allowed)<br/>2. 3-Tier Quote → [highlight_start, highlight_end)<br/>3. Strip HTML &amp; External Markdown Images<br/>4. Post-LLM Gate: 0 Valid Citations → Refusal"]
+    VER --> UI["Save Verified Citations + Render [1] Pills<br/>Evidence Drawer (Yellow Highlight) + PDF #page=N"]
+
+```
+
+---
+
+### Map 4 — Stage 3: Atomic Versioning (`v1 → v2`, Zero Stale Leaks) *(Show at 1:55 – 2:20)*
+
+Shows all 4 protections that prevent old `v1` data from ever creeping back into answers.
+
+```mermaid
+sequenceDiagram
+    participant U as User (Alice)
+    participant UI as Next.js UI
+    participant API as Express Backend
+    participant PG as PostgreSQL 17 (ACID)
+
+    Note over U,PG: Initial State: Acme_Policy v1 ("14 days") is Active
+    U->>UI: Uploads Acme_Policy_v2.pdf ("30 days")
+    UI->>API: POST /api/v1/documents/upload
+    API-->>UI: 409 VERSION_CONFLICT (base_stem matched)
+    U->>UI: Clicks "Upload as Version 2"
+    UI->>API: Re-sends with conflict_mode="new_version"
+    API->>PG: Create v2 (status='queued', is_active=FALSE)
+    API-->>UI: 202 Accepted (v1 stays live · UI shows "v2 is indexing" banner)
+
+    Note over API: Async Parse → Chunk → Local ONNX Embed (v2)
+
+    rect rgb(235, 248, 255)
+        Note over API,PG: SINGLE ACID TRANSACTION (Zero Mixed v1/v2 State)
+        API->>PG: 1. UPDATE v1 → status='superseded', is_active=FALSE
+        API->>PG: 2. DELETE FROM parent_chunks WHERE version_id=v1<br/>(Physically purges v1 chunks from HNSW & GIN!)
+        API->>PG: 3. INSERT v2 parents & children (is_active=TRUE)
+        API->>PG: 4. UPDATE v2 → status='ready', is_active=TRUE<br/>(Enforced by UNIQUE partial index)
+    end
+
+    U->>UI: Asks in SAME Chat: "What is the refund window now?"
+    API->>API: Tags earlier v1 assistant turn in history as<br/>[OUTDATED — DO NOT REUSE FACTS]
+    API->>PG: Hybrid Search returns ONLY v2 chunks
+    API-->>UI: Streams "30 days" citing [1] Acme_Policy · v2
+
+```
+
+---
+
+### Map 5 — Stage 4: Privacy & Prompt Injection Defense *(Show at 2:20 – 2:40)*
+
+Shows how multi-tenant isolation and untrusted third-party documents are locked down at the database, prompt, and UI layers.
+
+```mermaid
+flowchart LR
+    subgraph Privacy["MULTI-TENANT PRIVACY (3 Independent Walls)"]
+        P1["Wall 1: AuthGuard<br/>HttpOnly JWT Cookie → req.userId<br/>(Never trusts body/params)"]
+        P2["Wall 2: TenantTransactionManager<br/>SET LOCAL app.current_user_id<br/>(Scoped per transaction, pool-safe)"]
+        P3["Wall 3: PostgreSQL FORCE RLS<br/>Restricted app_user (NOBYPASSRLS)<br/>Enforced on ALL 7 tables + PDF Stream"]
+        P1 --> P2 --> P3
+    end
+
+    subgraph Injection["UNTRUSTED DOCUMENT DEFENSE (4 Layers)"]
+        I1["Layer 1: Zero External Tools<br/>Chat LLM has NO web, email, or DB tools<br/>(Breaks 'Lethal Trifecta')"]
+        I2["Layer 2: Non-Destructive Tagging<br/>Flags 'ignore previous instructions' &amp;<br/>hidden text in Overview without dropping data"]
+        I3["Layer 3: XML Sandboxing + Spotlighting<br/>Escapes closing tags + applies ^ datamarking<br/>on flagged &lt;untrusted_source&gt; blocks"]
+        I4["Layer 4: EchoLeak Egress Blocker<br/>Backend &amp; Next.js strip raw HTML and<br/>block external ![img](https://...) leaks"]
+        I1 --> I2 --> I3 --> I4
+    end
+
+```
+
+---
+
+### Map 6 — Stage 5: Verifiable Cascading Hard Delete *(Show at 2:40 – 2:55)*
+
+Shows why deleting a document leaves literally zero searchable text, vectors, cached quotes, or raw files behind.
+
+```mermaid
+flowchart LR
+    DEL["User Clicks Delete<br/>DELETE /api/v1/documents/:id"] --> S1["1. Abort In-Flight Job<br/>AbortController stops any active<br/>parsing/embedding immediately"]
+    S1 --> S2["2. Scrub Past Chat Citations<br/>Inside RLS Tx: SET quoted_span=NULL,<br/>excerpt_snapshot=NULL,<br/>is_source_deleted=TRUE"]
+    S2 --> S3["3. ACID Cascade Delete<br/>DELETE FROM documents<br/>Cascades → versions → parents →<br/>children (wipes HNSW vectors + FTS)"]
+    S3 --> S4["4. Physical Disk Purge<br/>Recursively unlink<br/>storage/{userId}/{docId}/"]
+    S4 --> S5["5. Mid-Stream Race Guard<br/>Any finishing chat stream re-checks<br/>doc existence before saving citations"]
+    S5 --> RESULT["Result: 0 DB Rows · 0 Vectors<br/>0 Disk Files · Re-Asking Abstains"]
+
+```
+
+---

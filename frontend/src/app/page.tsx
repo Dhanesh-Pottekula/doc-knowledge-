@@ -236,9 +236,6 @@ export default function WorkspacePage() {
           onAbstention: () => {
             setStreamingContent('');
           },
-          onReplaceWithAbstention: () => {
-            setStreamingContent('');
-          },
           onVerifiedCitations: () => {
             setStreamingContent('');
           },

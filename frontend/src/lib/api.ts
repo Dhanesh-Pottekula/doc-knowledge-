@@ -126,10 +126,6 @@ export interface StreamChatHandlers {
   onStatus?: (stage: 'searching' | 'reranking' | 'generating') => void;
   onToken?: (delta: string) => void;
   onAbstention?: (payload: { message_id: string; content: string }) => void;
-  onReplaceWithAbstention?: (payload: {
-    message_id: string;
-    content: string;
-  }) => void;
   onVerifiedCitations?: (payload: {
     message_id: string;
     final_content: string;
@@ -184,11 +180,6 @@ export async function streamChatMessage(
           break;
         case 'abstention':
           handlers.onAbstention?.(
-            parsed as { message_id: string; content: string }
-          );
-          break;
-        case 'replace_with_abstention':
-          handlers.onReplaceWithAbstention?.(
             parsed as { message_id: string; content: string }
           );
           break;

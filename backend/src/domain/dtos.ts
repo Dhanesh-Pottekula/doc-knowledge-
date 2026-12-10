@@ -99,7 +99,6 @@ export type ChatSseEvent =
   | { event: 'status'; data: { stage: 'searching' | 'reranking' | 'generating' } }
   | { event: 'token'; data: { delta: string } }
   | { event: 'abstention'; data: { message_id: string; content: string } }
-  | { event: 'replace_with_abstention'; data: { message_id: string; content: string } }
   | {
       event: 'verified_citations';
       data: {

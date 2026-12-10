@@ -28,9 +28,6 @@ export interface FusedCandidate {
 const ABSTENTION_DEFAULT_MESSAGE =
   'I could not find reliable evidence in your uploaded documents to answer that question.';
 
-const POST_VERIFY_ABSTENTION_MESSAGE =
-  'I could not verify supporting citations in your uploaded documents for that response, so I am abstaining rather than guessing.';
-
 function isBroadSummaryIntent(question: string): boolean {
   return /\b(summarize|summary|overview|what('?s| is) inside|main topics|key takeaways|high[- ]level)\b/i.test(
     question
@@ -217,9 +214,8 @@ export class RagOrchestratorService {
       return;
     }
 
-    // 5. Cross-Encoder Reranking
+    // 5. Cross-Encoder Reranking (always pass chunks to Groq when chunks.length > 0)
     yield { event: 'status', data: { stage: 'reranking' } };
-    let rerankFallback = false;
     let rankedList: Array<{
       child: FusedCandidate;
       score: number;
@@ -238,36 +234,17 @@ export class RagOrchestratorService {
         if (c) rankedList.push({ child: c, score: r.score });
       }
     } catch {
-      rerankFallback = true;
       rankedList = fused.map((c) => ({
         child: c,
         score: c.cosine_sim > 0 ? c.cosine_sim : 0.25,
       }));
     }
 
-    const topScore = rankedList[0]?.score ?? 0;
-    const abstentionFloor = rerankFallback ? 0.35 : this.rerankerProvider.hardFloor;
-
-    // 6. Pre-LLM Abstention Gate
-    if (rankedList.length === 0 || topScore < abstentionFloor) {
-      const saved = await this.txManager.runAsTenant(userId, (client) =>
-        this.chatRepo.saveAssistantMessageWithCitations(client, {
-          userId,
-          conversationId,
-          content: ABSTENTION_DEFAULT_MESSAGE,
-          isAbstention: true,
-          citations: [],
-        })
-      );
-      yield {
-        event: 'abstention',
-        data: { message_id: saved.message.id, content: ABSTENTION_DEFAULT_MESSAGE },
-      };
-      yield {
-        event: 'done',
-        data: { message_id: saved.message.id },
-      };
-      return;
+    if (rankedList.length === 0) {
+      rankedList = fused.map((c) => ({
+        child: c,
+        score: c.cosine_sim > 0 ? c.cosine_sim : 0.25,
+      }));
     }
 
     // 7. Parent Expansion with Multi-Doc Diversity Floor (up to 6 parents <= 4,500 tokens)
@@ -370,32 +347,8 @@ export class RagOrchestratorService {
 
     if (signal?.aborted) return;
 
-    // 10. Verify Citations & Apply Post-LLM Gate
+    // 10. Non-destructive citation linking (never wipe or replace Groq's streamed answer)
     const verified = this.citationVerifier.extractAndVerify(rawAnswer, handleMap);
-
-    if (verified.verificationFailed) {
-      const saved = await this.txManager.runAsTenant(userId, (client) =>
-        this.chatRepo.saveAssistantMessageWithCitations(client, {
-          userId,
-          conversationId,
-          content: POST_VERIFY_ABSTENTION_MESSAGE,
-          isAbstention: true,
-          citations: [],
-        })
-      );
-      yield {
-        event: 'replace_with_abstention',
-        data: {
-          message_id: saved.message.id,
-          content: POST_VERIFY_ABSTENTION_MESSAGE,
-        },
-      };
-      yield {
-        event: 'done',
-        data: { message_id: saved.message.id },
-      };
-      return;
-    }
 
     const persisted = await this.txManager.runAsTenant(userId, (client) =>
       this.chatRepo.saveAssistantMessageWithCitations(client, {
@@ -489,12 +442,12 @@ export class RagOrchestratorService {
       const res = await this.helperLlm.complete(
         {
           temperature: 0.1,
-          maxTokens: 60,
+          maxTokens: 90,
           messages: [
             {
               role: 'system',
               content:
-                'Rewrite the follow-up user question into a self-contained standalone search query using the recent conversation context. If the question is already self-contained, return it unchanged. Return ONLY the query text, nothing else.',
+                'You are a query router and rewriter. Classify intent ("conversational" | "document_query") and rewrite the follow-up question into a self-contained standalone_query using recent context. Normalize obvious spelling or voice-dictation typos (e.g., "QA3" -> "Q3", "TER2" -> "Tier 2") without inventing new facts. Return ONLY valid JSON: {"intent": "document_query", "standalone_query": "..."}',
             },
             {
               role: 'user',
@@ -505,9 +458,21 @@ export class RagOrchestratorService {
         signal
       );
 
-      const rewritten = res.content.trim().replace(/^["']|["']$/g, '');
-      return rewritten.length >= 4 && rewritten.length <= 300
-        ? rewritten
+      const jsonMatch = /\{[\s\S]*\}/.exec(res.content);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as {
+          intent?: string;
+          standalone_query?: string;
+        };
+        const sq = parsed.standalone_query?.trim();
+        if (sq && sq.length >= 3 && sq.length <= 300) {
+          return sq;
+        }
+      }
+
+      const fallback = res.content.trim().replace(/^["']|["']$/g, '');
+      return fallback.length >= 4 && fallback.length <= 300
+        ? fallback
         : question;
     } catch {
       return question;

@@ -6,7 +6,6 @@ export interface VerifiedAnswer {
   finalContent: string;
   citations: CitationInsertInput[];
   isSelfAbstention: boolean;
-  verificationFailed: boolean;
 }
 
 interface RawCitationEntry {
@@ -179,11 +178,11 @@ export class CitationVerifierService {
       }
     }
 
-    // Fallback: extract [Sn] handles from prose if JSON missing/malformed
+    // Fallback: extract [S1], [Source 1], or [1] handles from prose if JSON missing/malformed
     if (rawEntries.length === 0) {
       const seen = new Set<string>();
-      for (const m of prose.matchAll(/\[(S\d+)\]/g)) {
-        const h = m[1]!;
+      for (const m of prose.matchAll(/\[(?:S|Source\s*)?(\d+)\]/gi)) {
+        const h = `S${m[1]!}`;
         if (!seen.has(h) && handleMap.has(h)) {
           seen.add(h);
           rawEntries.push({ handle: h, quote: '' });
@@ -191,25 +190,29 @@ export class CitationVerifierService {
       }
     }
 
-    // 3. Validate handles against handleMap and resolve span offsets
+    // 3. Validate handles against handleMap and resolve span offsets (best-effort)
     const validMap = new Map<string, { index: number; entry: CitationInsertInput }>();
     let nextIndex = 1;
 
     for (const raw of rawEntries) {
-      const parent = handleMap.get(raw.handle);
+      const normalizedHandle = raw.handle.replace(/^Source\s*/i, 'S').replace(/^(\d+)$/, 'S$1');
+      const parent = handleMap.get(normalizedHandle);
       if (!parent) continue;
-      if (validMap.has(raw.handle)) continue;
+      if (validMap.has(normalizedHandle)) continue;
 
       const span = raw.quote
-        ? this.resolveSpanOffsets(raw.quote, parent.verbatim_text)
+        ? this.resolveSpanOffsets(
+            raw.quote.replace(/\|/g, ' '),
+            parent.verbatim_text
+          ) ?? this.resolveSpanOffsets(raw.quote, parent.verbatim_text)
         : null;
 
       const citationIndex = nextIndex++;
-      validMap.set(raw.handle, {
+      validMap.set(normalizedHandle, {
         index: citationIndex,
         entry: {
           citation_index: citationIndex,
-          handle: raw.handle,
+          handle: normalizedHandle,
           document_id: parent.document_id,
           version_id: parent.version_id,
           parent_chunk_id: parent.id,
@@ -226,25 +229,25 @@ export class CitationVerifierService {
       });
     }
 
-    // 4. Remap [Sn] in prose to [1], [2], ... and strip unverified [S99] handles
-    const finalContent = prose.replace(/\[(S\d+)\]/g, (_full, handle: string) => {
-      const mapped = validMap.get(handle);
-      return mapped ? `[${mapped.index}]` : '';
-    }).replace(/\s{2,}/g, ' ').trim();
+    // 4. Remap [Sn] / [Source n] in prose to [1], [2], ... and strip unverified [S99] handles
+    const finalContent = prose
+      .replace(/\[(?:S|Source\s*)(\d+)\]/gi, (_full, num: string) => {
+        const mapped = validMap.get(`S${num}`);
+        return mapped ? `[${mapped.index}]` : '';
+      })
+      .replace(/\s{2,}/g, ' ')
+      .trim();
 
     const citations = Array.from(validMap.values())
       .sort((a, b) => a.index - b.index)
       .map((v) => v.entry);
 
     const isSelfAbstention = isSelfAbstentionText(finalContent);
-    const verificationFailed =
-      !isSelfAbstention && citations.length === 0 && finalContent.length > 0;
 
     return {
       finalContent,
       citations,
       isSelfAbstention,
-      verificationFailed,
     };
   }
 }
