@@ -125,8 +125,10 @@ export class ChatController {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
 
-    req.on('close', () => {
-      ac.abort();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        ac.abort();
+      }
     });
 
     try {
